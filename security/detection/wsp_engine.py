@@ -6,7 +6,10 @@ from security.detection.engine import (
 from security.parsers.si_parser import SIParseError, parse_si_document
 from security.parsers.wbxml import WBXMLParseError, parse_wbxml_header
 from security.parsers.wsp_header_fields import DEFAULT_HEADER_CODE_PAGE
-from security.parsers.wsp_media_types import lookup_wsp_media_type
+from security.parsers.wsp_media_types import (
+    lookup_wsp_media_type,
+    normalize_text_media_type,
+)
 from security.parsers.wsp_message import ParsedWSPPushMessage
 from security.parsers.wsp_registry import is_reserved_default_header_code
 
@@ -19,8 +22,12 @@ def detect_wsp_message(
     findings = []
 
     media_type_code = message.content_type.media_type_code
+    media_type_text = normalize_text_media_type(message.content_type.media_type_text)
+
     media_type = (
-        lookup_wsp_media_type(media_type_code) if media_type_code is not None else None
+        lookup_wsp_media_type(media_type_code)
+        if media_type_code is not None
+        else media_type_text
     )
 
     if media_type_code is not None and media_type is None:
@@ -35,10 +42,48 @@ def detect_wsp_message(
                 category=FindingCategory.CONTENT,
             )
         )
+    elif media_type_text is not None and media_type_text != "application/vnd.wap.sic":
+        findings.append(
+            DetectionFinding(
+                code="UNINSPECTED_TEXT_MEDIA_TYPE",
+                description=(
+                    "WSP Content-Type uses a textual media type "
+                    "for which ASOD has no inspection profile."
+                ),
+                severity=FindingSeverity.MEDIUM,
+                category=FindingCategory.CONTENT,
+            )
+        )
+
+    if message.content_type.parameters:
+        findings.append(
+            DetectionFinding(
+                code="UNINSPECTED_CONTENT_TYPE_PARAMETER",
+                description=(
+                    "WSP Content-Type contains parameters whose "
+                    "semantics ASOD does not currently inspect."
+                ),
+                severity=FindingSeverity.MEDIUM,
+                category=FindingCategory.CONTENT,
+            )
+        )
 
     if media_type == "application/vnd.wap.sic":
         try:
             wbxml_header = parse_wbxml_header(message.body)
+
+            if wbxml_header.charset != 106:
+                findings.append(
+                    DetectionFinding(
+                        code="UNINSPECTED_WBXML_CHARSET",
+                        description=(
+                            f"WBXML uses charset {wbxml_header.charset}, "
+                            "which ASOD does not currently inspect."
+                        ),
+                        severity=FindingSeverity.MEDIUM,
+                        category=FindingCategory.CONTENT,
+                    )
+                )
         except WBXMLParseError as error:
             findings.append(
                 DetectionFinding(
