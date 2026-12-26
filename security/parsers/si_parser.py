@@ -21,6 +21,77 @@ class SIParseError(ValueError):
     """Raised when an SI attribute list is malformed."""
 
 
+def _validate_utf8(value: bytes, context: str) -> None:
+    try:
+        value.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as error:
+        raise SIParseError(f"Invalid UTF-8 in SI {context}.") from error
+
+
+def _validate_si_href(value: bytes) -> None:
+    """Conservatively validate SI URI-reference characters and escapes."""
+    allowed = set(
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        b"abcdefghijklmnopqrstuvwxyz"
+        b"0123456789-._~:/?#[]@!$&'()*+,;=%"
+    )
+    hex_digits = set(b"0123456789ABCDEFabcdef")
+
+    index = 0
+    while index < len(value):
+        octet = value[index]
+
+        if octet < 0x80 and octet not in allowed:
+            raise SIParseError("Invalid character in SI href URI.")
+
+        if octet == 0x25:
+            if (
+                index + 2 >= len(value)
+                or value[index + 1] not in hex_digits
+                or value[index + 2] not in hex_digits
+            ):
+                raise SIParseError("Invalid percent escape in SI href URI.")
+            index += 3
+        else:
+            index += 1
+
+
+def _validate_si_class_value(value: bytes) -> None:
+    """Validate the textual portion of an SI class as an XML 1.0 NMTOKEN."""
+    try:
+        text = value.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as error:
+        raise SIParseError("Invalid UTF-8 in SI class attribute.") from error
+
+    def is_name_char(char: str) -> bool:
+        codepoint = ord(char)
+
+        return (
+            codepoint in (0x3A, 0x2D, 0x2E, 0xB7)
+            or 0x30 <= codepoint <= 0x39
+            or 0x41 <= codepoint <= 0x5A
+            or codepoint == 0x5F
+            or 0x61 <= codepoint <= 0x7A
+            or 0xC0 <= codepoint <= 0xD6
+            or 0xD8 <= codepoint <= 0xF6
+            or 0xF8 <= codepoint <= 0x2FF
+            or 0x300 <= codepoint <= 0x37D
+            or 0x37F <= codepoint <= 0x1FFF
+            or 0x200C <= codepoint <= 0x200D
+            or 0x203F <= codepoint <= 0x2040
+            or 0x2070 <= codepoint <= 0x218F
+            or 0x2C00 <= codepoint <= 0x2FEF
+            or 0x3001 <= codepoint <= 0xD7FF
+            or 0xF900 <= codepoint <= 0xFDCF
+            or 0xFDF0 <= codepoint <= 0xFFFD
+            or 0x10000 <= codepoint <= 0xEFFFF
+            or 0x300 <= codepoint <= 0x36F
+        )
+
+    if not text or not all(is_name_char(char) for char in text):
+        raise SIParseError("Invalid SI class NMTOKEN value.")
+
+
 @dataclass(frozen=True)
 class SIAttribute:
     name: str
@@ -56,7 +127,9 @@ def _read_integer(data: bytes, offset: int) -> tuple[int, int]:
     raise SIParseError("SI multi-byte integer exceeds five octets.")
 
 
-def _read_inline(data: bytes, offset: int) -> tuple[bytes, int]:
+def _read_inline(
+    data: bytes, offset: int, *, validate_utf8: bool = True
+) -> tuple[bytes, int]:
     end = data.find(b"\x00", offset)
 
     if end < 0:
@@ -67,12 +140,16 @@ def _read_inline(data: bytes, offset: int) -> tuple[bytes, int]:
     if len(value) > MAX_SI_ATTRIBUTE_VALUE_SIZE:
         raise SIParseError("SI attribute value exceeds the size limit.")
 
+    if validate_utf8:
+        _validate_utf8(value, "attribute string")
     return value, end + 1
 
 
 def _read_string_table(
     table: bytes,
     index: int,
+    *,
+    validate_utf8: bool = True,
 ) -> bytes:
     if index >= len(table):
         raise SIParseError("SI string-table reference is outside the table.")
@@ -82,7 +159,10 @@ def _read_string_table(
     if end < 0:
         raise SIParseError("SI string-table reference has no terminator.")
 
-    return table[index:end]
+    value = table[index:end]
+    if validate_utf8:
+        _validate_utf8(value, "string-table value")
+    return value
 
 
 def _validate_packed_si_datetime(value: bytes) -> None:
@@ -143,6 +223,8 @@ def parse_si_attribute_list(
     data: bytes,
     offset: int,
     string_table: bytes,
+    *,
+    validate_utf8: bool = True,
 ) -> tuple[tuple[SIAttribute, ...], int]:
     """Decode one SI attribute list, including its terminating END token."""
 
@@ -178,6 +260,12 @@ def parse_si_attribute_list(
             and current_class_prefix is None
         ):
             raise SIParseError("SI class attribute has no value.")
+
+        if current_name == "class" and current_value and validate_utf8:
+            _validate_si_class_value(bytes(current_value))
+
+        if current_name == "href" and validate_utf8:
+            _validate_si_href(bytes(current_value))
 
         if current_name == "action" and bytes(current_value) not in {
             b"signal-none",
@@ -235,12 +323,14 @@ def parse_si_attribute_list(
         if token in (0x03, 0x40, 0x41, 0x42):
             if token != 0x03:
                 raise SIParseError("Unsupported SI extension string token.")
-            value, offset = _read_inline(data, offset)
+            value, offset = _read_inline(data, offset, validate_utf8=validate_utf8)
             current_value.extend(value)
 
         elif token == 0x83:
             index, offset = _read_integer(data, offset)
-            current_value.extend(_read_string_table(string_table, index))
+            current_value.extend(
+                _read_string_table(string_table, index, validate_utf8=validate_utf8)
+            )
 
         elif token == 0x02:
             codepoint, offset = _read_integer(data, offset)
@@ -317,6 +407,7 @@ def parse_si_document(header: ParsedWBXMLHeader) -> ParsedSI:
     """Parse and validate the SI document structure and its text content."""
     data = header.token_data
     table = header.string_table
+    validate_utf8 = header.charset == 106
     offset = 0
     token_count = 0
 
@@ -334,6 +425,8 @@ def parse_si_document(header: ParsedWBXMLHeader) -> ParsedSI:
         if end - offset > MAX_WBXML_INLINE_STRING_SIZE:
             raise SIParseError("SI inline text exceeds the size limit.")
         value = data[offset:end]
+        if validate_utf8:
+            _validate_utf8(value, "document text")
         offset = end + 1
         return value
 
@@ -362,7 +455,8 @@ def parse_si_document(header: ParsedWBXMLHeader) -> ParsedSI:
                 parts.extend(read_inline())
             elif token == 0x83:
                 index, offset = _read_integer(data, offset)
-                parts.extend(_read_string_table(table, index))
+                value = _read_string_table(table, index, validate_utf8=validate_utf8)
+                parts.extend(value)
             elif token == 0x02:
                 codepoint, offset = _read_integer(data, offset)
                 if codepoint > 0x10FFFF or 0xD800 <= codepoint <= 0xDFFF:
@@ -398,7 +492,9 @@ def parse_si_document(header: ParsedWBXMLHeader) -> ParsedSI:
 
     def read_attributes(allowed: set[str]) -> tuple[SIAttribute, ...]:
         nonlocal offset
-        attributes, offset = parse_si_attribute_list(data, offset, table)
+        attributes, offset = parse_si_attribute_list(
+            data, offset, table, validate_utf8=validate_utf8
+        )
 
         for attribute in attributes:
             if attribute.name not in allowed:
