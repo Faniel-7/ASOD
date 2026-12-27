@@ -132,3 +132,83 @@ def test_reject_invalid_si_datetime(date_bytes):
 
     with pytest.raises(SIParseError):
         parse_si_attribute_list(encoded, 0, b"")
+
+
+def test_reject_invalid_utf8_in_inline_attribute():
+    with pytest.raises(SIParseError, match="UTF-8"):
+        parse_si_attribute_list(bytes([0x0B, 0x03, 0xFF, 0x00, 0x01]), 0, b"")
+
+
+def test_reject_invalid_utf8_in_string_table_attribute():
+    with pytest.raises(SIParseError, match="UTF-8"):
+        parse_si_attribute_list(bytes([0x0B, 0x83, 0x00, 0x01]), 0, bytes([0xFF, 0x00]))
+
+
+@pytest.mark.parametrize(
+    "class_value",
+    [
+        b"news category",
+        b"news/category",
+        b"news@category",
+    ],
+)
+def test_reject_invalid_si_class_nmtoken(class_value):
+    if not class_value:
+        return
+
+    encoded = bytes([0x12, 0x03]) + class_value + bytes([0x00, 0x01])
+
+    with pytest.raises(SIParseError, match="NMTOKEN"):
+        parse_si_attribute_list(encoded, 0, b"")
+
+
+@pytest.mark.parametrize(
+    "class_value",
+    [
+        b"news",
+        b"123news",
+        b"-news",
+        b".news",
+        b"news:updates",
+        "café".encode(),
+    ],
+)
+def test_accept_valid_si_class_nmtoken(class_value):
+    encoded = bytes([0x12, 0x03]) + class_value + bytes([0x00, 0x01])
+
+    attributes, _ = parse_si_attribute_list(encoded, 0, b"")
+
+    assert attributes[0].value == class_value
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        b"",
+        b"../updates/today",
+        b"https://example.com/updates",
+        b"mailto:alerts@example.com",
+        b"https://example.com/a%20b",
+    ],
+)
+def test_accept_valid_si_href(href):
+    encoded = bytes([0x0B, 0x03]) + href + bytes([0x00, 0x01])
+    attributes, _ = parse_si_attribute_list(encoded, 0, b"")
+    assert attributes[0].value == href
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        b"https://example.com/a b",
+        b"https://example.com/%",
+        b"https://example.com/%2",
+        b"https://example.com/%GG",
+        b"https://example.com/<bad>",
+        b"https://example.com/\\\\path",
+    ],
+)
+def test_reject_invalid_si_href(href):
+    encoded = bytes([0x0B, 0x03]) + href + bytes([0x00, 0x01])
+    with pytest.raises(SIParseError, match="href URI|percent escape"):
+        parse_si_attribute_list(encoded, 0, b"")
