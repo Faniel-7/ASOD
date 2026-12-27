@@ -4,13 +4,13 @@ from security.parsers.si_parser import SIParseError, parse_si_document
 from security.parsers.wbxml import ParsedWBXMLHeader
 
 
-def parse_tokens(tokens):
+def parse_tokens(tokens, *, charset=106, string_table=b""):
     header = ParsedWBXMLHeader(
         version=2,
         public_identifier=5,
         public_identifier_index=None,
-        charset=106,
-        string_table=b"",
+        charset=charset,
+        string_table=string_table,
         token_data=tokens,
         consumed=0,
     )
@@ -67,3 +67,63 @@ def test_reject_unexpected_child_element():
 def test_reject_trailing_data():
     with pytest.raises(SIParseError, match="Trailing"):
         parse_tokens(bytes.fromhex("45 c6 01 01 01 01"))
+
+
+def test_reject_invalid_utf8_in_indication_text():
+    with pytest.raises(SIParseError, match="UTF-8"):
+        parse_tokens(bytes.fromhex("45 46 03 ff 00 01 01"))
+
+
+def test_reject_invalid_utf8_in_indication_string_table_text():
+    header = ParsedWBXMLHeader(
+        version=2,
+        public_identifier=5,
+        public_identifier_index=None,
+        charset=106,
+        string_table=bytes([0xFF, 0x00]),
+        token_data=bytes.fromhex("45 46 83 00 01 01"),
+        consumed=0,
+    )
+
+    with pytest.raises(SIParseError, match="UTF-8"):
+        parse_si_document(header)
+
+
+def test_preserve_non_utf8_text_for_unsupported_charset():
+    parsed = parse_tokens(
+        bytes.fromhex("45 46 03 ff 00 01 01"),
+        charset=4,
+    )
+
+    assert parsed.indication_text == bytes([0xFF])
+
+
+def test_preserve_non_utf8_string_table_text_for_unsupported_charset():
+    parsed = parse_tokens(
+        bytes.fromhex("45 46 83 00 01 01"),
+        charset=4,
+        string_table=bytes([0xFF, 0x00]),
+    )
+
+    assert parsed.indication_text == bytes([0xFF])
+
+
+def test_preserve_non_utf8_attribute_for_unsupported_charset():
+    parsed = parse_tokens(
+        bytes.fromhex("45 c6 0b 03 ff 00 01 01 01"),
+        charset=4,
+    )
+
+    assert parsed.indication_attributes[0].name == "href"
+    assert parsed.indication_attributes[0].value == bytes([0xFF])
+
+
+def test_decode_si_entity_as_utf8():
+    parsed = parse_tokens(bytes.fromhex("45 46 02 41 01 01"))
+
+    assert parsed.indication_text == b"A"
+
+
+def test_reject_surrogate_si_entity():
+    with pytest.raises(SIParseError, match="entity"):
+        parse_tokens(bytes.fromhex("45 46 02 83 b0 00 01 01"))
