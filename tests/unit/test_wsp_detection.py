@@ -3,13 +3,16 @@ from security.detection.wsp_engine import detect_wsp_message
 from security.parsers.wsp_content_type import ParsedWSPContentType
 from security.parsers.wsp_header_fields import ParsedWSPHeaderField
 from security.parsers.wsp_message import ParsedWSPPushMessage
+from security.parsers.wsp_parameters import ParsedWSPParameter
 
 
-def make_message(headers=(), media_type_code=None):
+def make_message(
+    headers=(), media_type_code=None, media_type_text=None, parameters=(), charset=106
+):
     content_type = ParsedWSPContentType(
         media_type_code=media_type_code,
-        media_type_text=None,
-        parameters=(),
+        media_type_text=media_type_text,
+        parameters=tuple(parameters),
         is_general_form=False,
         consumed=1,
     )
@@ -21,8 +24,12 @@ def make_message(headers=(), media_type_code=None):
         additional_headers=b"",
         parsed_headers=tuple(headers),
         body=(
-            bytes.fromhex("03 05 6a 00 45 06 01")
+            bytes([0x03, 0x05, charset, 0x00, 0x45, 0x06, 0x01])
             if media_type_code == 0x2E
+            or (
+                media_type_text is not None
+                and media_type_text.lower() == "application/vnd.wap.sic"
+            )
             else bytes.fromhex("03 05 6a 00 05")
         ),
     )
@@ -161,6 +168,59 @@ def test_malformed_si_document_requires_review():
 
     assert any(
         finding.code == "INVALID_SI_DOCUMENT"
+        and finding.severity == FindingSeverity.MEDIUM
+        and finding.category == FindingCategory.CONTENT
+        for finding in findings
+    )
+
+
+def test_registered_textual_si_media_type_inspects_si_document():
+    findings = detect_wsp_message(
+        make_message(media_type_text="Application/Vnd.Wap.Sic")
+    )
+
+    assert findings == []
+
+
+def test_uninspected_textual_media_type_requires_review():
+    findings = detect_wsp_message(
+        make_message(media_type_text="application/vnd.example.unknown")
+    )
+
+    assert len(findings) == 1
+    assert findings[0].code == "UNINSPECTED_TEXT_MEDIA_TYPE"
+    assert findings[0].severity == FindingSeverity.MEDIUM
+    assert findings[0].category == FindingCategory.CONTENT
+
+
+def test_content_type_parameter_requires_review():
+    parameter = ParsedWSPParameter(
+        token=1,
+        name=None,
+        value=1,
+        value_kind="integer",
+        raw_value=b"\\x81",
+        is_typed=True,
+        consumed=2,
+    )
+
+    findings = detect_wsp_message(
+        make_message(media_type_code=0x2E, parameters=[parameter])
+    )
+
+    assert any(
+        finding.code == "UNINSPECTED_CONTENT_TYPE_PARAMETER"
+        and finding.severity == FindingSeverity.MEDIUM
+        and finding.category == FindingCategory.CONTENT
+        for finding in findings
+    )
+
+
+def test_uninspected_wbxml_charset_requires_review():
+    findings = detect_wsp_message(make_message(media_type_code=0x2E, charset=4))
+
+    assert any(
+        finding.code == "UNINSPECTED_WBXML_CHARSET"
         and finding.severity == FindingSeverity.MEDIUM
         and finding.category == FindingCategory.CONTENT
         for finding in findings
