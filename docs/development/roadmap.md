@@ -1,117 +1,77 @@
 # ASOD Development Roadmap
 
-**Version:** 0.1
 **Project:** ASOD
-**Development target:** 7-day prototype sprint
+**Version:** 0.2
+**Status:** Core prototype, dashboard, documentation, and final verification completed
 
-## 1. Project Goal
+## 1. Project goal
 
-Build a defensive prototype that safely processes synthetic binary SMS and WAP Push message structures, identifies malformed or unsupported structures, and produces explainable filtering decisions.
+Build a defensive local prototype that safely processes synthetic binary SMS and WAP Push structures, identifies malformed or incompletely inspected content, and returns explainable `ALLOW`, `REJECT`, or `REVIEW` decisions.
 
-The prototype will not connect to real telecom infrastructure or send real SMS messages.
+The project does not connect to real telecom infrastructure or send real SMS messages.
 
-## 2. Seven-Day Development Plan
+## 2. Completed implementation areas
 
-### Day 1 — Research and Design
-- Define the security problem and scope.
-- Document the threat model.
-- Define the architecture and processing flow.
-- Confirm filtering outcomes and safety boundaries.
+### Foundation and message pipeline
+- Synthetic message model and supported message-type handling.
+- Input size and declared-length checks.
+- Structural validation.
+- General detection and filtering policy.
+- Synthetic simulator and automated tests.
 
-### Day 2 — Input Model and Parser
-- Define a safe synthetic message representation.
-- Implement basic input and size checks.
-- Build a parser with strict boundary checks.
-- Add initial parser tests.
+### WSP and WBXML inspection
+- WSP Push framing parser.
+- Content-Type and parameter parsing.
+- Header-field parsing and selected header semantic validation.
+- WBXML header parsing and bounded generic token inspection.
+- SI vocabulary and SI document/attribute inspection.
+- WSP-specific detection findings and integration into the message-processing service.
 
-### Day 3 — Structural Validator
-- Validate required fields and supported structures.
-- Detect inconsistent or invalid structures.
-- Handle unsupported formats safely.
-- Add validator tests.
+### API and frontend
+- FastAPI health and message-processing endpoints.
+- Strict request validation and Base64 handling.
+- React + Vite dashboard.
+- Analysis results, browser-local history, findings, status, summary views, and responsive navigation.
 
-### Day 4 — Detection and Filtering
-- Implement defensive detection rules.
-- Add explainable findings.
-- Implement ALLOW, REJECT, and REVIEW decisions.
-- Test valid, malformed, and unsupported inputs.
+## 3. Current decision behavior
 
-### Day 5 — Testing and Simulator
-- Build synthetic test cases.
-- Add property-based tests with Hypothesis.
-- Test unexpected and malformed inputs.
-- Build a local simulator for the processing flow.
+- Malformed requests or structures can be rejected.
+- Supported binary SMS inputs can be allowed when they pass current checks.
+- Unsupported or uncertain structures are sent to review.
+- Structurally valid WAP Push messages remain `REVIEW` while deeper security inspection is pending.
 
-### Day 6 — Integration and Optional API
-- Connect the parser, validator, detection engine, and filtering policy.
-- Add integration tests.
-- Build a local API with FastAPI if time permits.
-- Check error handling and service stability.
+## 4. Remaining prototype tasks
 
-### Day 7 — Final Review and Demonstration
-- Run the complete test suite.
-- Fix important issues.
-- Review code quality with Ruff.
-- Document how to run the prototype.
-- Prepare a demonstration using synthetic inputs.
+1. Complete and review the project README and documentation.
+2. Verify documentation against the current implementation.
+3. Run Ruff, the full pytest suite, and the frontend production build.
+4. Perform final local API and dashboard checks.
+5. Review repository cleanliness and ensure generated or temporary files are excluded.
 
-## 3. Initial Deliverables
+## 5. Beyond the prototype
 
-The seven-day sprint aims to produce:
+The following are future work and are not completion requirements for the current local prototype:
 
-- A working defensive processing engine.
-- Safe parsing and structural validation.
-- Detection and filtering decisions.
-- Automated unit and integration tests.
-- Property-based robustness tests.
-- A synthetic message simulator.
-- Basic project documentation.
-- A local API if time permits.
+- Deeper security inspection of supported WAP Push content.
+- Broader protocol, charset, and code-page coverage.
+- Structured finding data in the public API.
+- Persistent server-side history and audit logging.
+- Production authentication and authorization.
+- Operator-specific gateway integration.
+- Performance, availability, and false-positive evaluation.
+- Shadow-mode operator pilot and controlled rollout.
 
-A dashboard is optional and is not required for the core prototype.
+## 6. Completion criteria
 
-## 4. Technology Stack
+The local prototype is ready for final demonstration when:
 
-- Python: core implementation.
-- FastAPI: optional local API.
-- Pydantic: data validation.
-- pytest: automated tests.
-- Hypothesis: property-based testing.
-- Ruff: code quality checks.
-- Git and GitHub: version control.
+- Supported synthetic inputs are processed within configured bounds.
+- Malformed inputs are handled safely.
+- API decisions and reasons are returned consistently.
+- The frontend communicates with the local API.
+- Unit, integration, and property-based tests pass.
+- Ruff reports no issues.
+- The frontend production build succeeds.
+- Documentation accurately describes capabilities and limitations.
 
-## 5. Safety Boundaries
-
-- Use synthetic data only.
-- Do not send real SMS messages.
-- Do not test against real phones or telecom networks.
-- Do not recreate or distribute exploit payloads.
-- Do not assume all binary SMS or WAP Push messages are malicious.
-- Unsupported or uncertain structures should be sent to REVIEW.
-- Keep processing bounded and fail safely.
-
-## 6. Beyond the Prototype
-
-The following are outside the seven-day sprint:
-
-- Production telecom integration.
-- Operator-specific gateway adapters.
-- High-availability deployment.
-- Production monitoring and alerting.
-- Full administrator dashboard.
-- Controlled operator pilot.
-
-These require further engineering, testing, and operator authorization.
-
-## 7. Completion Criteria
-
-The prototype is considered complete when:
-
-- Supported synthetic inputs can be processed safely.
-- Malformed inputs do not crash the processing service.
-- Oversized inputs are handled safely.
-- Unsupported formats produce REVIEW decisions.
-- Valid supported inputs are not automatically rejected.
-- Filtering decisions include clear reasons.
-- Automated tests pass.
-- The demonstration runs locally without real network traffic.
+Passing these criteria does not make ASOD a production telecom security system.
