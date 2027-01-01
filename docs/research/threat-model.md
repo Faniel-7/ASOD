@@ -1,142 +1,132 @@
 # ASOD Threat Model
 
-**Project:** ASOD  
-**Version:** 0.1  
-**Status:** Initial prototype design
+**Project:** ASOD
+**Version:** 0.2
+**Status:** Local defensive prototype
 
 ## 1. Purpose
 
-ASOD is a defensive telecom security service designed to identify and handle malformed or potentially dangerous binary SMS and WAP Push messages before they reach subscribers.
+ASOD is a defensive prototype for examining supported binary SMS and WAP Push message structures. It applies bounded parsing, structural validation, detection, and conservative filtering decisions to synthetic inputs.
 
-The prototype will focus on safe parsing, structural validation, detection, and filtering decisions.
+The prototype is not connected to a telecom network and does not deliver messages.
 
-## 2. Security Problem
+## 2. Security problem
 
-Malformed message structures can expose weaknesses in message-processing software.
+Malformed or unsupported message structures can trigger failures in software that processes them. Potential impacts include processing errors, service instability, and disruption to message handling. These are possible impacts, not claims that every malformed message causes harm.
 
-Potential consequences include:
-- Telephony service instability.
-- Message-processing failures.
-- Repeated application or service crashes.
-- Disruption to subscriber communication.
+## 3. Assets and security objectives
 
-ASOD aims to reduce these risks by checking message structure before delivery.
+Assets include:
 
-These are potential security impacts, not claims that every malformed message causes them.
-
-## 3. Assets to Protect
-
-- Subscriber communication availability.
-- Telecom message-processing infrastructure.
-- Message-processing service stability.
-- Integrity of filtering decisions.
+- Availability and stability of message-processing services.
+- Integrity and explainability of filtering decisions.
 - Confidentiality of message content and metadata.
-- Availability of ASOD itself.
+- Availability of the ASOD processing service.
 
-## 4. Threat Sources
+Security objectives:
 
-The prototype considers:
-- Malformed or truncated binary messages.
-- Inconsistent length information.
-- Unsupported message structures.
-- Unexpected field values.
-- Excessively large inputs.
-- Inputs designed to consume excessive processing resources.
-- Unexpected parser and validator errors.
+- Bound input size and parser work.
+- Check lengths and offsets before reading.
+- Fail safely on malformed input.
+- Separate parsing, validation, detection, and policy.
+- Avoid unnecessary storage of message content.
+- Keep decisions explainable.
+- Avoid rejecting all binary messages by default.
 
-## 5. Trust Boundaries
+## 4. Threat inputs
 
-The intended processing flow is:
+The implementation is designed to handle defensive test cases involving:
 
-Synthetic input
-    |
-    v
-Input size and format checks
-    |
-    v
-Parser
-    |
-    v
-Structural validator
-    |
-    v
-Detection engine
-    |
-    v
-Filtering policy
-    |
-    v
-Decision: ALLOW / REJECT / REVIEW
+- Truncated or malformed message structures.
+- Inconsistent declared and actual lengths.
+- Unsupported message types and protocol structures.
+- Unexpected field values and malformed encodings.
+- Oversized inputs.
+- Excessive parser work or nesting.
+- Unexpected parser and validation errors.
 
-The prototype uses synthetic inputs only. It does not connect to a real telecom network.
+## 5. Trust boundaries and flow
 
-## 6. Security Requirements
+```text
+Synthetic client input
+        |
+        v
+FastAPI schema validation
+        |
+        v
+Base64 decoding and message construction
+        |
+        v
+Bounded parsing
+        |
+        v
+Structural validation
+        |
+        v
+Detection
+        |
+        v
+Filtering decision
+```
 
-ASOD should:
+For WAP Push, the pipeline additionally parses WSP framing, Content-Type, selected headers, and supported SI/WBXML structures.
 
-1. Reject inputs that exceed configured size limits.
-2. Check boundaries before reading data.
-3. Never trust an input-provided length without validation.
-4. Avoid allocations based on unchecked input values.
-5. Handle malformed input without crashing.
-6. Return clear and consistent validation errors.
-7. Distinguish malformed messages from supported, structurally valid messages.
-8. Avoid blocking all binary SMS or WAP Push traffic.
-9. Keep parsing separate from detection and filtering policy.
-10. Record decisions without unnecessarily storing private message content.
+## 6. Current controls
 
-## 7. Prototype Scope
+- Strict API field types and rejection of unexpected fields.
+- Base64 decoding with validation.
+- Maximum decoded message size.
+- Declared-length and actual-length consistency checks.
+- Bounded WSP and WBXML parsing.
+- Limits on selected WBXML resources, including string-table size, token count, inline-string size, and nesting depth.
+- SI attribute and document structure checks for the implemented SI profile.
+- Structured detection findings and conservative policy decisions.
+- Unit, integration, and property-based tests.
+
+## 7. Decision policy
+
+- `REJECT` is used for malformed input or failed required validation.
+- `REVIEW` is used for unsupported or incompletely inspected structures and findings requiring attention.
+- `ALLOW` means only that the checks currently implemented for that message path passed.
+
+Structurally valid WAP Push messages currently remain `REVIEW`, because successful parsing is not equivalent to completed security inspection.
+
+## 8. Scope and exclusions
 
 Included:
-- Synthetic message representation.
-- Safe parser.
-- Structural validator.
-- Detection rules.
-- Filtering decisions.
-- Unit and property-based tests.
-- Local simulator.
-- Basic API if time permits.
 
-Not included:
-- Sending real SMS messages.
+- Local API processing of synthetic inputs.
+- `binary_sms` and `wap_push` message types.
+- WSP Push framing and selected header inspection.
+- WBXML header and bounded token inspection.
+- A supported WAP SI vocabulary/document profile.
+- Detection and filtering decisions.
+- Automated tests and local dashboard.
+
+Excluded:
+
+- Real SMS transmission or reception.
 - Testing against real mobile phones.
-- Connecting to a mobile operator network.
-- Reproducing a known exploit.
-- Claiming compatibility with every telecom protocol implementation.
-- Production deployment.
+- Connection to operator networks or production gateways.
+- Exploit reproduction or payload delivery.
+- Complete implementation of all WSP, WBXML, SI, charset, and extension behavior.
+- Production deployment or production-grade operational guarantees.
 
-## 8. Assumptions and Limitations
+## 9. Known limitations and residual risks
 
-- Initial tests use a synthetic format, not a real SMS PDU or WAP Push wire-format implementation.
-- Passing prototype tests does not prove protection against every vulnerability.
-- Real operator integration requires architecture review and authorized access.
-- A future deployment must account for latency, availability, false positives, privacy, and rollback.
+- Some WSP header code pages and reserved fields are not semantically inspected.
+- Unknown media types and Content-Type parameters may require review.
+- Non-UTF-8 WBXML charsets are not fully inspected.
+- Generic WBXML inspection intentionally does not support every construct, including some attribute and processing-instruction handling.
+- SI inspection implements a bounded profile and does not provide complete XML/DTD validation or full URI validation.
+- WAP Push content remains `REVIEW` pending deeper inspection.
+- The API does not expose structured finding severity/category fields.
+- Automated tests do not prove protection against every implementation defect or protocol edge case.
 
-## 9. Main Risks and Mitigations
+## 10. Future risk-reduction work
 
-| Risk | Mitigation |
-|---|---|
-| Malformed input crashes the parser | Defensive parsing and automated tests |
-| Excessively large input consumes resources | Explicit size and processing limits |
-| Valid messages are incorrectly rejected | Separate validation from filtering policy |
-| Detection produces false positives | Review decisions and test legitimate synthetic cases |
-| Sensitive content is logged | Minimize content collection and retention |
-| Prototype is mistaken for production protection | Document limitations clearly |
+Before broader use, the project needs additional protocol coverage, review of parser limitations, authorized representative test data, false-positive measurement, operational monitoring, privacy review, and operator-specific integration design.
 
-## 10. Initial Acceptance Criteria
+## 11. Safety rule
 
-The first prototype should demonstrate that:
-
-- Valid synthetic inputs can be parsed.
-- Invalid synthetic inputs are handled safely.
-- Truncated and inconsistent structures are detected.
-- Oversized inputs are rejected safely.
-- Parser errors do not terminate the service.
-- Valid inputs are not automatically rejected.
-- Filtering decisions are explainable and testable.
-
-## 11. Safety Rule
-
-All development and testing must remain defensive and use synthetic data.
-
-No exploit payload construction, real-world attack transmission, or unauthorized network testing is permitted.
+Development and testing must remain defensive and use synthetic data. Do not construct or transmit exploit payloads, test real phones, or perform unauthorized telecom network testing.
